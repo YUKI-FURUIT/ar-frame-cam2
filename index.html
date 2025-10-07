@@ -3,20 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>フルスクリーン・フレーム付きカメラ</title>
+<title>フルスクリーン・フレーム付きカメラ（1.7:1固定・撮影可）</title>
 <style>
   :root { --pad: max(12px, env(safe-area-inset-bottom)); }
   html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Noto Sans JP,sans-serif}
-  .stage{position:fixed; inset:0; overflow:hidden; background:#000;}
+  /* ← ここで表示枠の比率を1.7:1に固定 */
+  .stage{
+    position:fixed; inset:0; margin:auto;
+    background:#000;
+    aspect-ratio: 1/1.7; /* 幅:高さ=1:1.7 → 縦:横=1.7:1 */
+    max-width:100%; max-height:100%; overflow:hidden;
+  }
   video#cam{position:absolute; inset:0; width:100%; height:100%; object-fit:cover;}
-  img#frame{position:absolute; left:50%; top:50%; transform:translate(-50%,-50%) scale(1) rotate(0deg); transform-origin:center center; pointer-events:none; user-select:none; max-width:100%; max-height:100%;}
+  img#frame{position:absolute; left:50%; top:50%; transform:translate(-50%,-50%) scale(1) rotate(0deg);
+            transform-origin:center center; pointer-events:none; user-select:none; max-width:100%; max-height:100%;}
   .touch-layer{position:absolute; inset:0; touch-action:none;}
-  .ui{position:fixed; left:0; right:0; bottom:0; display:flex; gap:8px; justify-content:center; padding: var(--pad); background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,.5) 40%, rgba(0,0,0,.7) 100%); }
+  .ui{position:fixed; left:0; right:0; bottom:0; display:flex; flex-wrap:wrap; gap:8px;
+      justify-content:center; padding: var(--pad);
+      background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,.5) 40%, rgba(0,0,0,.7) 100%); }
   button,label.btn{appearance:none; border:0; border-radius:999px; padding:10px 14px; background:#2d2f39; color:#fff; font-size:14px}
   input[type=file]{display:none}
-  .topbar{position:fixed; left:0; right:0; top:0; padding:10px; display:flex; justify-content:space-between; gap:8px; background: linear-gradient(180deg, rgba(0,0,0,.65), rgba(0,0,0,0));}
+  .topbar{position:fixed; left:0; right:0; top:0; padding:10px; display:flex; justify-content:space-between; gap:8px;
+          background: linear-gradient(180deg, rgba(0,0,0,.65), rgba(0,0,0,0));}
   .ghost{opacity:.6}
   .range{appearance:none;width:160px}
+  canvas#shot{display:none;}
 </style>
 </head>
 <body>
@@ -39,37 +50,42 @@
     <label class="btn" for="file">フレーム選択</label>
     <input id="file" type="file" accept="image/png,image/*">
     <button id="reset">リセット</button>
+    <button id="capture" style="background:#3a82f7">撮影して保存</button>
   </div>
+
+  <canvas id="shot"></canvas>
 
 <script>
   const video = document.getElementById('cam');
   const frame = document.getElementById('frame');
   const touch = document.getElementById('touch');
   const alpha = document.getElementById('alpha');
+  const stage = document.getElementById('stage');
+  const canvas = document.getElementById('shot');
   let stream; let usingBack = true;
 
-  // フレーム状態
   const S = { x: 0, y: 0, scale: 1, rot: 0 };
   function apply() {
     frame.style.opacity = (alpha.value/100).toString();
-    frame.style.transform = `translate(calc(-50% + ${S.x}px), calc(-50% + ${S.y}px)) scale(${S.scale}) rotate(${S.rot}deg)`;
+    frame.style.transform =
+      `translate(calc(-50% + ${S.x}px), calc(-50% + ${S.y}px)) scale(${S.scale}) rotate(${S.rot}deg)`;
   }
 
   async function startCamera() {
-    try {
-      if (stream) stream.getTracks().forEach(t=>t.stop());
+    try{
+      if(stream) stream.getTracks().forEach(t=>t.stop());
       stream = await navigator.mediaDevices.getUserMedia({
         audio:false,
-        video:{ facingMode: usingBack ? { exact:'environment' } : 'user', width:{ ideal:1920 }, height:{ ideal:1080 } }
+        video:{ facingMode: usingBack ? {exact:'environment'} : 'user', width:{ideal:1920}, height:{ideal:1080} }
       });
       video.srcObject = stream;
-      video.style.transform = usingBack ? 'scaleX(1)' : 'scaleX(-1)'; // 自撮りはミラー
-    } catch(e) {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video:true, audio:false });
+      video.style.transform = usingBack ? 'scaleX(1)' : 'scaleX(-1)';
+    }catch(e){
+      try{
+        stream = await navigator.mediaDevices.getUserMedia({video:true,audio:false});
         video.srcObject = stream;
-      } catch(err) {
-        alert('カメラ開始に失敗。HTTPSと権限を確認してください\n' + (err?.message||''));
+      }catch(err){
+        alert('カメラ開始に失敗。HTTPSと権限を確認してください\\n'+(err?.message||''));
       }
     }
   }
@@ -79,7 +95,6 @@
   document.getElementById('reset').onclick = ()=>{ S.x=0; S.y=0; S.scale=1; S.rot=0; apply(); };
   alpha.oninput = apply;
 
-  // PNG読み込み（端末内のみ、一時利用）
   document.getElementById('file').onchange = (e)=>{
     const f = e.target.files?.[0];
     if(!f) return;
@@ -89,11 +104,11 @@
     S.x=0; S.y=0; S.scale=1; S.rot=0; apply();
   };
 
-  // タッチ操作（ドラッグ、ピンチ、回転）
+  // タッチ操作
   let touches = new Map();
-  let start = null; // {x,y,d,a, x0,y0, scale0, rot0}
-  function dist(a,b){ const dx=a.x-b.x, dy=a.y-b.y; return Math.hypot(dx,dy); }
-  function angle(a,b){ return Math.atan2(b.y-a.y, b.x-a.x); }
+  let start = null;
+  const dist = (a,b)=> Math.hypot(a.x-b.x, a.y-b.y);
+  const angle = (a,b)=> Math.atan2(b.y-a.y, b.x-a.x);
   const getTouches = () => Array.from(touches.values());
 
   touch.addEventListener('touchstart', (e)=>{
@@ -110,7 +125,8 @@
 
   touch.addEventListener('touchmove', (e)=>{
     e.preventDefault();
-    for (const t of e.changedTouches) if (touches.has(t.identifier)) touches.set(t.identifier, { x:t.clientX, y:t.clientY });
+    for (const t of e.changedTouches)
+      if (touches.has(t.identifier)) touches.set(t.identifier, { x:t.clientX, y:t.clientY });
     if (!start) return;
     const ts = getTouches();
     if (ts.length===1) {
@@ -134,7 +150,7 @@
   touch.addEventListener('touchend', end);
   touch.addEventListener('touchcancel', end);
 
-  // マウス操作（PC確認用）
+  // PC用操作
   let dragging=false, lx=0, ly=0;
   touch.addEventListener('mousedown', (e)=>{ dragging=true; lx=e.clientX; ly=e.clientY; });
   window.addEventListener('mousemove', (e)=>{
@@ -147,8 +163,59 @@
     S.scale = Math.max(0.1, S.scale * f); apply();
   }, {passive:true});
 
-  // ヒントを数秒で薄く
-  setTimeout(()=> document.getElementById('hint').style.opacity = .0, 4000);
+  // ===== 撮影＆保存 (常に縦:横=1.7:1) =====
+  function sizeCanvasFixed(){
+    const baseW = 1080;                  // 好きな幅
+    const baseH = Math.round(baseW*1.7); // 高さ=幅×1.7
+    canvas.width  = baseW * devicePixelRatio;
+    canvas.height = baseH * devicePixelRatio;
+    return { w:canvas.width, h:canvas.height,
+             viewW:baseW, viewH:baseH, scale:devicePixelRatio };
+  }
+
+  function computeContainSize(imgW, imgH, viewW, viewH){
+    const imgRatio = imgW / imgH;
+    const viewRatio = viewW / viewH;
+    let drawW, drawH;
+    if (imgRatio > viewRatio) { drawW=viewW; drawH=drawW/imgRatio; }
+    else { drawH=viewH; drawW=drawH*imgRatio; }
+    return {drawW, drawH};
+  }
+
+  document.getElementById('capture').addEventListener('click', ()=>{
+    if (!video.srcObject) { alert('先にカメラを開始してください'); return; }
+
+    const {w, h, scale, viewW, viewH} = sizeCanvasFixed();
+    const ctx = canvas.getContext('2d');
+
+    ctx.save();
+    if (!usingBack) { ctx.translate(w,0); ctx.scale(-1,1); }
+    ctx.drawImage(video,0,0,w,h);
+    ctx.restore();
+
+    if (frame.complete && frame.naturalWidth>0){
+      const {drawW, drawH} = computeContainSize(frame.naturalWidth, frame.naturalHeight, viewW, viewH);
+      const baseW = drawW*scale, baseH=drawH*scale;
+      const cx = w/2 + S.x*scale, cy=h/2+S.y*scale;
+      ctx.save();
+      ctx.globalAlpha=alpha.value/100;
+      ctx.translate(cx,cy);
+      ctx.rotate(S.rot*Math.PI/180);
+      ctx.scale(S.scale,S.scale);
+      ctx.drawImage(frame,-baseW/2,-baseH/2,baseW,baseH);
+      ctx.restore();
+    }
+
+    canvas.toBlob((b)=>{
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(b);
+      a.download=`shot_${Date.now()}.png`;
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+    },'image/png');
+  });
+
+  setTimeout(()=> document.getElementById('hint').style.opacity=.0,4000);
 </script>
 </body>
 </html>
